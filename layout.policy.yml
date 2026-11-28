@@ -60,7 +60,12 @@ autofix:
 # only paths that do not exist yet; everything that already exists stays writable,
 # and `enabled: false` turns the gate off without touching the audit.
 guard:
-  enabled: true
+  # Off, at the owner's instruction, until the four blockers were fixed (they are:
+  # policy hot reload, fail-open on an unreadable policy, conservative rule
+  # defaults, correct fix-plan direction) and the allow list below covered the
+  # directories that actually exist. Every undeclared name in this root is still
+  # reported by the audit; the gate only decides whether *new* ones may appear.
+  enabled: false
 
 rules:
   # The root is a map, not a scratch directory: a new top-level name is a
@@ -83,6 +88,10 @@ rules:
       - _rescue_20261117
       - README.md
       - HANDOFF.md
+      # Version-control metadata: the same class as `.git`, which the walker skips
+      # by name. They are not a category of the workspace and never will be.
+      - .gitignore
+      - .gitattributes
       # The policy and the large-file registry are symlinked to the root so the
       # governor finds them without configuration; they belong to the map.
       - layout.policy.yml
@@ -94,6 +103,13 @@ rules:
       # Upstream codegraph names its index per platform; on WSL it is
       # `.codegraph-wsl`, so both spellings are declared.
       - .codegraph-wsl
+      # 2026-11-21 补登（审计把它们当"未声明顶层"，实际都是既有合法条目）：
+      - archives          # KVMANGER 的源码归档（tar.gz + sha256），与 _archive 不是一回事
+      - _work             # 跨线运行态：容器探活旗标、目录普查、布局审计的输入
+      - PENDING_FOR_AUTHOR.md  # 等作者拍板的清单，团队级文档
+      # 总仓拓扑登记表（2026-11-21 定：除 layout-governor 外全部进 MOSSVENC/Scylla_Kairos）。
+      # 它和 HANDOFF.md 同类：团队级文档，不是某个线的产物，不属于任何领域目录。
+      - repos.yaml
     allowPatterns:
       - "*.lock"
     ignore: []
@@ -144,6 +160,10 @@ rules:
     ignore:
       - "_projects/**/upstream/**"
       - "_references/**"
+      # 2026-11-21 补：KVMANGER 迁到 mining/worker/cs2-kvm 后仍有 upstream（`_projects/**/upstream/**` 覆盖不到它），
+      # 它的 `tests/data/fakemedia/` 里 7 个 fake-*.iso 是上游故意造的测试夹具（内容几字节），
+      # 不是"一个镜像目录放了 7 个版本"。
+      - "mining/worker/cs2-kvm/upstream/**"
 
   # A 29 GB vhdx nobody wrote down is the incident this rule exists for.
   large-files:
@@ -170,6 +190,100 @@ rules:
       - "miner"
       - "lens"
       - "anvil"
+      # 2026-11-21 补：README 第 29/31 行是用散文写的"根下另有一个 `.codegraph`，由工具自己管、
+      # 不在顶层地图里"，没有写成 `` `dir/` `` 形态；docs 规则只认反引号目录名，
+      # 于是把 `.codegraph/` 报成"README 没描述它"。README 其实说了，是判据不认。
+      # 不为一个工具索引在顶层地图里造一行。
+      - ".codegraph"
+
+  # Structure, not content. These two rules exist because the audit could answer
+  # "is this name registered" and "is that payload duplicated" but not the two
+  # questions the tree actually raises: how many directories are shells, and how
+  # many names live in more than one place. Both read what the walk already
+  # recorded, so neither costs an extra stat.
+  empty-dirs:
+    enabled: true
+    severity: warn
+    ignore:
+      # The archive is a museum: an old snapshot that happens to contain an empty
+      # directory is history, not a defect to repair.
+      - "_archive/**"
+      # Browser profiles left behind by the wool line's headless runs. They are
+      # disposable caches, and reporting forty empty cache slots teaches the reader
+      # to skip the rule.
+      - "wool/harvest/_work/chrome-profile2/**"
+      - "wool/harvest/_work/profile-clone/**"
+      # Scratch and mount directories that are empty between runs by design.
+      - "_tools/ps/scratch"
+      - "_tools/ps/wimmount"
+      - "_tools/ps/work"
+      - "game/dev/_scratch"
+      # 2026-11-21 补（按真实审计的 16 条逐类判）。
+      # ① 只有日志的目录：根 .gitignore 里还留着 `**/*.log`，日志不进 walk，
+      #    于是"日志目录"被判成空目录（台账 G-008 的残余）。日志目录空是常态。
+      - "**/logs/**"
+      # ② 第三方树自带空壳：.NET SDK 的 metadata/、llvm-mingw 的 include/share 是包结构，
+      #    不是谁留下的半成品。
+      - "_projects/FetchO/.tools/**"
+      - "_projects/VoiceCB/external/**"
+      - "mining/worker/cs2-kvm/upstream/**"
+      # ④ .NET 构建产物的空壳（bin/Debug/net48、obj/.../Resources、ref 目录）：
+      #    上一次 build 的残留，下一次 build 会填回来；报它只会教人学会忽略这条规则。
+      - "_projects/FetchO/**/bin/**"
+      - "_projects/FetchO/**/obj/**"
+      # ③ 恢复包是历史快照，里面的空 workspace 目录是当时的真实状态。
+      - "_context/restore_memory_20261117/**"
+
+  # One name, many homes. The count is the finding; picking the keeper is a
+  # human decision, so the plan only ever emits `review` for this rule.
+  name-collisions:
+    enabled: true
+    severity: warn
+    minOccurrences: 3
+    ignore:
+      # Vendored trees ship their own layout; counting their `docs/` against this
+      # workspace is noise, and the reference repos alone supply most of them.
+      - "_references/**"
+      - "_projects/**/upstream/**"
+      # ── 2026-11-21 补（按 409 条真实 finding 逐类判：其中 386 条是"结构同名"，不是别名）──
+      # ① 归档是博物馆：`_archive/` 里同名的 `de/`/`00/` 是嵌套 git 对象的散列目录，
+      #    历史的重复是它的本质。数它等于要求历史不重复。（单此一条消掉 283 条）
+      - "_archive/**"
+      # ② 可再生 Python 缓存：`__pycache__` 每层目录都有，与命名治理无关。（167 条）
+      - "**/__pycache__/**"
+      # ③ 第三方代码树：按上游约定排的 lib/bin/docs/tests/语言资源目录（cs/de/ja/fr…），
+      #    不是"一个功能两个目录"。
+      - "_tools/src/**"
+      - "_projects/FetchO/.tools/**"
+      - "_projects/VoiceCB/external/**"
+      - "mining/worker/cs2-kvm/upstream/**"
+      # ④ .NET 构建产物：bin/obj 是编译器写的，同名是必然（Debug/Release/net8.0/refint）。
+      - "_projects/FetchO/native/**/bin/**"
+      - "_projects/FetchO/native/**/obj/**"
+      # ⑤ 刻意快照：history/ 之下整份留档，同名是设计；拆解库每本都有 text/；skills 自带 scripts/。
+      - "writings/writer/books/*/history/**"
+      - "writings/breakdown/books/**"
+      - "writings/.agents/**"
+      - "_context/restore_memory_20261117/**"
+      # ⑥ 运行态结构性同名：_work / logs 这类目录按设计到处都有（每个线一个）。
+      - "**/_work/**"
+      - "**/logs/**"
+      # ⑦ Chrome 配置快照：Manifest Resources 里的 Icons/Trusted Icons 是浏览器写的。
+      - "**/profile-clone/**"
+      - "**/chrome-profile*/**"
+      # ⑧ 数据集与训练产物的"设计性重复"（第二轮 30 条里剩下的 19 条正是这个）：
+      #    每个 split 天然都有 images/ 与 labels/，每个 run 天然都有 weights/。
+      #    这不是别名，是目录职责。vendored py312 环境（numpy/pip/cv2 的 site-packages）同理。
+      - "_projects/cs2-vision/datasets/**"
+      - "_projects/cs2-vision/runs/**"
+      - "_projects/cs2-vision/_tools/**"
+      # ⑨ Rust 工程标准布局：crates 下每个 crate 都有 src/tests/examples。
+      - "_projects/VoiceCB/crates/**"
+      # VoiceCB 是多子工程仓库（crates/ 与 tools/ 下每个工具都有自己的 src/）：
+      # 每层一个 src 是它的布局，不是"一个功能两个目录"。
+      - "_projects/VoiceCB/**"
+      # ⑩ 每条线都有自己的 scripts/ 工具目录：同名是分工，不是重复存放。
+      - "**/scripts/**"
 
   # These patterns guard the only surviving copies; zero matches is the alarm.
   protected:

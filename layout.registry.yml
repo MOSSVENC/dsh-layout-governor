@@ -25,3 +25,24 @@ entries:
     externalizable: true
     protected: false
     note: "the lite build is the only copy of that image; stock media can be re-downloaded"
+
+  - path: "_projects/cs2-vision/vm/debian-gadget.vhd"
+    bytes: 3221225472
+    purpose: "Linux VM 磁盘（dummy_hcd/gadget 虚拟键鼠实验的宿主镜像）"
+    externalizable: true
+    protected: false
+    note: "实验件；实验已判死（HID 四条路不通），可外置或清掉，清前先确认没有 VM 在用它"
+
+  - path: "_projects/cs2-vision/vm/debian-gadget.vhdx"
+    bytes: 1395864371
+    purpose: "同一台 Linux VM 的 Hyper-V 磁盘（与 .vhd 是同一实验的两份镜像）"
+    externalizable: true
+    protected: false
+    note: "若只留一份，留 .vhdx（Hyper-V 用）；.vhd 是转换中间件"
+
+  - path: "_tools/wheels/tensorrt_cu13_libs-11.5.0.63-py3-none-win_amd64.whl"
+    bytes: 1932735283
+    purpose: "Windows 侧 TensorRT 11.5 cu13 运行库 wheel（py312 环境重建用）"
+    externalizable: true
+    protected: false
+    note: "可重下；留着是因为宿主联网不稳时重建 py312 要用它"

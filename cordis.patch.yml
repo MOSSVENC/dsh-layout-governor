@@ -10,11 +10,13 @@
 # default working directory.
 #
 # To point the governor at a specific tree, override the row in the profile
-# patch (this file is not edited in place):
+# patch (this file is not edited in place). The workspace moved from
+# `/mnt/d/studio` to `/mnt/e/Scylla_Kairos`; the old path is a compatibility
+# symlink and must not be written into any new configuration:
 #
 #   - override:
 #       - id: layout-governor
-#         config: { root: /mnt/d/studio }
+#         config: { root: /mnt/e/Scylla_Kairos }
 - insert:
     - id: layout-governor
       name: dsh-layout-governor

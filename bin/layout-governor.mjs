@@ -14,12 +14,14 @@ import { audit, buildFixPlan, formatReport } from '../lib/engine/index.js';
 const USAGE = `usage: layout-governor [--root DIR] [--policy FILE] [--registry FILE]
                        [--format json|text|md] [--fix-plan] [--check]
                        [--rule ID ...] [--all-off] [--limit N]
-                       [--concurrency N] [--jobs N] [--db FILE]
+                       [--concurrency N] [--jobs N] [--fast] [--depth N]
 
   --concurrency N  filesystem operations in flight; bounds BOTH directory
                    traversal and large-file hashing. Defaults: walk 16, hash 4.
-  --db FILE        write and reuse the SQLite index at FILE (off by default).
-  --limit N        hard cap on walked entries (sets stats.truncated when hit).`;
+  --limit N        hard cap on walked entries (sets stats.truncated when hit).
+  --depth N        deepest directory level the walk descends into (default 32).
+  --fast           record regenerable subtrees as single entries instead of
+                   walking inside them (one stub each; existence preserved).`;
 
 const FORMATS = new Map([
   ['json', 'json'],
@@ -79,12 +81,13 @@ const FLAGS = new Map([
   ['--root', { key: 'root', takesValue: true }],
   ['--policy', { key: 'policy', takesValue: true }],
   ['--registry', { key: 'registry', takesValue: true }],
-  ['--db', { key: 'db', takesValue: true }],
   ['--format', { key: 'format', takesValue: true, parse: parseFormat }],
   ['--rule', { key: 'rules', takesValue: true, parse: list, append: true }],
   ['--limit', { key: 'limit', takesValue: true, parse: positive('--limit') }],
+  ['--depth', { key: 'depth', takesValue: true, parse: positive('--depth') }],
   ['--concurrency', { key: 'concurrency', takesValue: true, parse: positive('--concurrency') }],
   ['--jobs', { key: 'jobs', takesValue: true, parse: positive('--jobs') }],
+  ['--fast', { key: 'fast', takesValue: false, parse: () => true }],
   ['--all-off', { key: 'allOff', takesValue: false, parse: () => true }],
   ['--fix-plan', { key: 'fixPlan', takesValue: false, parse: () => true }],
   ['--check', { key: 'check', takesValue: false, parse: () => true }],
@@ -103,13 +106,14 @@ function parseArgs(argv) {
     root: process.cwd(),
     policy: null,
     registry: null,
-    db: null,
     format: 'text',
     fixPlan: false,
     check: false,
     rules: [],
     allOff: false,
+    fast: false,
     limit: null,
+    depth: null,
     concurrency: null,
     jobs: null,
     help: false,
@@ -166,11 +170,14 @@ async function main(argv) {
   const auditOptions = { root };
   if (options.policy) auditOptions.policyPath = path.resolve(options.policy);
   if (options.registry) auditOptions.registryPath = path.resolve(options.registry);
-  if (options.db) auditOptions.storePath = path.resolve(options.db);
   if (options.rules.length > 0) auditOptions.onlyRules = options.rules;
   if (options.allOff) auditOptions.allRulesOff = true;
+  // A deliberate audit is allowed to be slow, and `--fast` is the explicit way to
+  // trade interior detail for time: regenerable subtrees become one stub entry each.
+  if (options.fast) auditOptions.skipRegenerable = true;
   const limits = {};
   if (options.limit !== null) limits.maxEntries = options.limit;
+  if (options.depth !== null) limits.maxDepth = options.depth;
   if (options.concurrency !== null) {
     limits.walkConcurrency = options.concurrency;
     limits.hashConcurrency = options.concurrency;

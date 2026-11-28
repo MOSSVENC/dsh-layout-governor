@@ -11,7 +11,7 @@ A policy only enforces what it names: a four-line file that declares `duplicates
 runs `duplicates` and nothing else. Declaring a rule without `enabled` turns it on;
 declaring it with `enabled: false` keeps it off.
 
-- `layout.policy.yml` — where things belong, and which of the seven rules are on.
+- `layout.policy.yml` — where things belong, and which of the nine rules are on.
 - `layout.registry.yml` — every large file that is allowed to stay, with a purpose.
 
 Both are plain YAML. The engine prefers the [`yaml`](https://www.npmjs.com/package/yaml)
@@ -57,9 +57,16 @@ Which first-level entries are allowed to exist.
 | `allow` | string[] | `[]` |
 | `allowPatterns` | string[] (regex) | `[]` |
 | `ignore` | string[] (glob) | `[]` |
+| `archiveUnknown` | boolean | `false` |
 
 A first-level entry passes when it is listed in `allow`, matches one of
 `allowPatterns`, or matches `ignore`. Anything else is a finding.
+
+The fix plan answers an unknown entry with `review` — "declare it, or move it by
+hand" — and quotes what the entry actually holds (file count, bytes, whether a
+checkout lives there). Moving a whole directory into `_archive/` only becomes an
+action when the policy sets `archiveUnknown: true`. The default is the human
+answer, because the cost of getting it wrong is somebody's live project.
 
 ### `backups`
 
@@ -85,12 +92,21 @@ Content equality.
 |---|---|---|
 | `minBytes` | integer | `104857600` |
 | `maxCopies` | integer | `1` |
+| `keep` | `oldest` \| `newest` \| `shortest` | `oldest` |
+| `maxHashBytes` | integer | `8589934592` |
 | `ignore` | string[] (glob) | `[]` |
 
 Files are grouped by exact size first; only groups with at least two members at or
-above `minBytes` are hashed (SHA-256, streamed). A group whose copy count exceeds
-`maxCopies` is a finding. The suggestion keeps the newest file and breaks ties on
-the shortest path, then lexicographic order.
+above `minBytes` are hashed. Hashing is two stage: a 64 KiB head-and-tail signature
+over every candidate, then a streamed SHA-256 — but only for the groups whose
+signature collided, and only while `maxHashBytes` lasts. In this workspace the archive
+*is* the source of truth, so the keep policy defaults to the **oldest** copy.
+
+A group that did not get stage two keeps its signature and is reported with
+`verifiedBy: signature`; it is never auto-removable. `maxHashBytes` is a per-run
+budget rather than a per-file limit, so a group either gets proven end to end or
+not at all — mixing the two inside one finding would split identical files into two
+half-groups.
 
 ### `families`
 
@@ -100,14 +116,21 @@ Several revisions of one artifact.
 |---|---|---|
 | `groups` | object[] | `[]` |
 | `groups[].match` | glob | — |
-| `groups[].maxPer` | integer | `1` |
+| `groups[].maxPer` | integer | `2` |
 | `groups[].groupBy` | `dir` | `dir` |
+| `groups[].allowDelete` | boolean | `false` |
 | `ignore` | string[] (glob) | `[]` | paths exempt from this rule; upstream test fixtures that ship several tiny ISOs belong here |
 
 Files matching `match` are clustered per directory; more than `maxPer` in one
-cluster is a finding and the oldest members are the ones suggested as superseded.
-The shipped policy allows two ISOs per image directory, because an original and one
-rebuild is a legitimate pair.
+cluster is a finding. The shipped policy allows two ISOs per image directory,
+because an original and one rebuild is a legitimate pair.
+
+**`allowDelete` is off by default, on purpose.** A `match` of `**/*.md` in a
+`docs/` directory describes eleven documents, not eleven revisions of one document, and
+the earlier version turned that into ten `rm -f` lines — a fix plan that leads
+someone toward deleting hand-written prose. Without `allowDelete` the rule reports
+the count and asks a human which ones are superseded; with it, the plan removes only
+what is over budget, honouring `maxPer` (two means two, not one).
 
 ### `large-files`
 
@@ -133,6 +156,10 @@ Documentation against disk.
 
 The governor reads backticked tokens of the form `` `name/` `` — a single path
 segment ending in a slash — as the set of top-level entries the document claims.
+A backticked **relative path** counts too, when the whole path exists on disk:
+`` `docs/policy.md` `` documents the `docs` directory. Requiring the full path to
+exist is what keeps the rule from crediting a head it cannot verify — `` `writer/books/x` ``
+inside a `writings/` row must not certify an unrelated `writer/` at the root.
 Fenced code blocks are removed first: a rename table such as
 
 ```
@@ -144,6 +171,39 @@ prose outside a fence has to be listed in `ignore`; the vocabulary of retired
 names is a policy decision, not something a parser should guess.
 A claim with no directory on disk is `fail`; a first-level directory the document
 never claims is `warn`. A missing document is one `warn`, not a crash.
+
+### `empty-dirs`
+
+Directories that hold nothing.
+
+| field | type | default |
+|---|---|---|
+| `ignore` | string[] (glob) | `[]` |
+
+The count comes from the `readdir` the walker already performed, so the rule costs no
+extra stat. A directory is empty only when that count is zero: ignored children
+(`node_modules`, a skipped policy file) still count as content, and a directory the
+walk never opened carries `null`, never `0`. Regenerable trees are exempt — a
+regenerated `.venv` with three empty cache slots is a build artifact, not a defect.
+
+The fix plan offers `rmdir`, which fails rather than deletes when the directory is
+no longer empty. Automatic application is not offered for this rule.
+
+### `name-collisions`
+
+One name, many homes.
+
+| field | type | default |
+|---|---|---|
+| `minOccurrences` | integer | `3` |
+| `ignoreNames` | string[] | `[]` |
+| `ignore` | string[] (glob) | `[]` |
+
+A basename used by at least `minOccurrences` directories is reported with the count,
+the parents that hold it, and how many of those copies are empty. The rule does not
+guess which copy is canonical: every action it produces is `review`. No name is
+exempt by default — a policy exempts a vendored subtree by path, which is a decision
+about that tree rather than about every tree that happens to use the name.
 
 ### `protected`
 
@@ -234,6 +294,41 @@ entries:
 
 Registering a file is not permission to delete it. It is a statement that someone
 knows what it is for.
+
+## Existence is not a git question
+
+`.gitignore` is never read as a boundary. Git answers "should this be committed";
+an audit answers "does this exist, and what is inside it". The day this workspace
+became one repository — `_archive/**`, `_references/**`, `**/*.mp4`, `**/*.vhd(x)`,
+`**/*.iso`, `**/*.wim` in its `.gitignore` — feeding that file to the walker made
+the audit report `_archive/` as missing, recording directories as empty, and the
+largest files as absent. Those three conclusions read as "delete it" and "leave it
+alone" to whoever is reading.
+
+Two separate mechanisms replace it, and they are policy decisions, not VCS ones:
+
+| field | meaning |
+|---|---|
+| `ignore` (top of the policy) | **not part of the world**: the path is not recorded, so no rule may speak about it either way |
+| `classification.regenerable` | **exists, interior not audited** when the scan is bounded: one stub entry is recorded (`descended: false`) and never opened |
+
+A directory is empty only when `readdir` returned zero names. A directory whose
+children are all excluded is reported as `info` — "holds only excluded entries" —
+and never as a deletion candidate. A rule that uses absence as its alarm
+(`protected`, `large-files`'s stale branch) stays silent, or downgrades to
+"could not be verified", whenever any subtree was not opened (pruned, unreadable,
+or cut off by a bound).
+
+### Bounds
+
+| flag | effect |
+|---|---|
+| `--limit N` | stop after N entries (`stats.truncated`, `truncatedReason: entries`) |
+| `--depth N` | stop descending at level N (default 32; `truncatedReason: depth`) |
+| `--fast` | record regenerable subtrees as single stub entries instead of walking inside them |
+
+Every rule line in the report carries `TRUNCATED (<reason>)`, because "0 findings"
+from a scan that stopped early is a statement about the slice, not the tree.
 
 ## Concurrency
 

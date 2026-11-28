@@ -1,7 +1,7 @@
 {
   "name": "dsh-layout-governor",
-  "version": "0.2.0",
-  "description": "Audits a workspace directory tree against a policy file: duplicate payloads, misplaced backups, unregistered large files, README-vs-disk drift and version families. Read-only by design: it reports and prints a fix plan instead of touching files.",
+  "version": "0.6.0",
+  "description": "Audits a workspace directory tree against a policy file: unregistered top-level names, misplaced backups, duplicate payloads, version families over budget, unregistered large files, README-vs-disk drift, empty directories and one name in many places. Read-only by design: it reports and prints a fix plan instead of touching files.",
   "icon": "icon.svg",
   "author": "MOSSVENC",
   "repository": {
@@ -34,6 +34,7 @@
     "locale/*.json",
     "lib/index.js",
     "lib/client.js",
+    "lib/host/**/*.js",
     "lib/engine/**/*.js",
     "bin/*.mjs",
     "scripts/*.mjs",
@@ -48,9 +49,9 @@
     "test": "node --test test/",
     "coverage": "node --test --experimental-test-coverage test/",
     "check": "node scripts/check-code.mjs && node --test test/",
-    "audit": "node bin/layout-governor.mjs --root ../../.. --concurrency 16",
-    "audit:check": "node bin/layout-governor.mjs --root ../../.. --concurrency 16 --check",
-    "audit:off": "node bin/layout-governor.mjs --root ../../.. --all-off"
+    "audit": "node bin/layout-governor.mjs --root ${LAYOUT_ROOT:-/mnt/e/Scylla_Kairos} --concurrency 16",
+    "audit:check": "node bin/layout-governor.mjs --root ${LAYOUT_ROOT:-/mnt/e/Scylla_Kairos} --concurrency 16 --check",
+    "audit:off": "node bin/layout-governor.mjs --root ${LAYOUT_ROOT:-/mnt/e/Scylla_Kairos} --all-off"
   },
   "dsh": {
     "bundle": {

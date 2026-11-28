@@ -30,7 +30,7 @@ opinion; the numbers under them are not.
 | Cohesion (one file = one job) | 2.5 | 4.5 | `lib/index.js` 331 → 98 lines; cache, root resolution, tool and route became separate modules with their own tests |
 | Readability | 3.0 | 4.5 | no function over 56 lines (was 97); one `STYLES` table instead of 40 inline literals; section renderers instead of 76/91-line formatters |
 | Style consistency | 1.5 | 5.0 | the host and client halves were semicolon-free while the engine used semicolons; unified, and now enforced mechanically |
-| Test coverage | 3.0 | 4.5 | 89.4 % → 94.5 % lines, 73.2 % → 78.4 % branches |
+| Test coverage | 3.0 | 4.5 | 89.4 % → 94.5 % lines, 73.2 % → 78.4 % branches (0.2.0 figures; the suite has grown since) |
 | Duplication | 3.5 | 4.5 | one `toCount`, one `budgetText`, one response envelope, one style table |
 | Failure observability | 2.5 | 4.5 | unreadable paths counted instead of swallowed; a missing root refuses instead of reporting "compliant" |
 | Documentation accuracy | 3.5 | 4.5 | README numbers are from a real run; this file records the debt |
@@ -92,42 +92,20 @@ What this round taught: **an autonomous feature needs a cost budget as loud as i
 correctness**, and a plugin installed by symlink must assume it will be edited while
 running. Both were design omissions, not bugs in a corner case.
 
-## Round 4 — adopting the codegraph shape
+## Round 4 and Round 5 — reverted, and the documents that outlived them
 
-Requested: index it once, keep it current automatically, let the model query it,
-and check against it. Done, on `node:sqlite`, no dependency.
+Rounds 4 and 5 built a SQLite index (`lib/engine/store.js`, `layout_query`,
+`code_graph`) and were then removed: "it is a fixture, not an index". What was
+**not** removed was this file's account of them, the CLI flag `--db FILE` that
+still writes the usage text, the `package.json` script `audit:off`, and a 484 KB
+`.layout-index.db` left in the checkout.
 
-| Piece | Where | Promise |
-|---|---|---|
-| schema + queries | `lib/engine/store.js` | one file, four tables, reopen is idempotent |
-| sync | `syncFiles` / `syncRegistry` | rows for vanished paths are deleted; the registry cannot rot |
-| digest reuse | `hashing.js` `lookup` | an unchanged file answers from a row, not the disk |
-| history | `runs` / `findings` | findings are scoped to the newest run |
-| model surface | `layout_query` | filters by name, size, kind, class, rule, severity |
-
-Defect found while testing it: `lookupHash` compared a stored **floored** mtime with
-an unfloored one, so every file looked changed and the index never saved a read.
-That is the exact failure mode an index invites — it looks like it works, it costs
-the same as no index, and nothing complains. `store.test.mjs` now asserts that a
-second audit hashes **zero** files, which is the only assertion that could have
-caught it.
-
-## Round 5 — the code graph
-
-Requested: not just the database shape, but `codegraph`'s actual功能. Added
-`lib/engine/codegraph.js` (line-oriented extraction for the eight languages this
-workspace contains, measured first: py 14938, mjs 1228, js 954, ts 485, sh 469, cpp
-365, c 161, rs 115, go 30, gd 28) and the `symbols`/`imports` tables behind
-`code_graph`.
-
-What it deliberately is **not**: a parser. No scope resolution, no call graph, no
-type information. The tool description states the boundary, because a tool that
-overclaims gets trusted and then misleads.
-
-Two defects caught by its tests: Go grouped imports were invisible (the bare quoted
-line inside `import (...)`), and my own test asserted that a call site counted as a
-definition — the test was wrong, not the code, which is worth writing down because
-the instinct on a failing test is to "fix" the implementation.
+That is the same failure this document criticises twice above (defect B6: "a
+description that described an intention"). A reader who found `--db` in `--help`
+tried it, got no error, and got no index. **Fixed in 0.2.1:** those two sections are
+henceforth history, `--db` is gone from the CLI, and the orphan database is
+deleted. The rule this leaves behind: *removing a capability is a change to the
+documentation too, and `--help` is documentation.*
 
 ## Round 6 — the independent audit said "不可装入"
 
@@ -224,6 +202,29 @@ bodies and quoted spans before parsing, and three blind spots closed with it —
 relative paths after `cd`, the copy family (`cp`/`mv`/`rsync`/`install -d`), and
 `apply_patch` bodies.
 
-Measured: 5,968 runtime lines, 3,480 test lines, 133 tests (131 pass, 2 skip),
+Measured at 0.2.0: 5,968 runtime lines, 3,480 test lines, 133 tests (131 pass, 2 skip),
 95.33 % lines / 80.04 % branches / 90.34 % functions, `check-code` clean with 54
-files and 7 rules.
+files and 7 rules. Round 9 moved these: two rules added, twenty files changed, 150 tests.
+
+## Round 9 — taken over, audited, and repaired
+
+The plugin was handed over with a list of complaints from the workspace it was
+supposed to govern. Every item reproduced; five more were found while reading.
+This is the third-party review this file kept asking for.
+
+| # | Defect | Reproduced by | Fix |
+| --- | --- | --- | --- |
+| C1 | The gate read the policy once at activation. Editing `layout.policy.yml` changed the audit and not the gate, so a declared directory stayed refused, with a message telling the author to declare it. | `grep refreshGuardPolicy` — one call site | `lib/host/policy-view.js`: per-call `findPolicySync` + `mtime:size` signature, reparse only when it moves; `test/policy-reload.test.mjs` |
+| C2 | An **empty** policy document produced `enabled: true` with an empty allow list: every new top-level path refused. The comment above the code said "failing open". | `guardSettings({})` → `{enabled: true, allow: []}` | `absent`/`unreadable`/no vocabulary ⇒ gate disabled; the comment is now the behaviour |
+| C3 | The denial named `layout.policy.yml` unconditionally, not the file actually read | code read | message quotes the resolved policy path and says the edit takes effect on the next call |
+| C4 | The docs fix plan had one sentence for both directions: "README claims X which does not exist", then "fix X to the current name" — including for the finding that says the opposite, and pointing the edit at the directory instead of the document | a fixture with `docs/policy.md` in the README | two branches, edit targets the document, `evidence.doc` carried by the rule |
+| C5 | `families` deleted down to **one** file while its own rule allowed `maxPer`; and a group that merely matched `docs/*.md` produced ten `rm -f` lines | 11 markdown files, `maxPer: 2` → 9 deletes to 1 keeper | `maxPer` honoured; deletion requires `allowDelete: true`; default output is one `review` |
+| C6 | A truncated walk made `protected` and `large-files`-stale cry that an irreplaceable original had vanished. Automatic scans are *always* truncated. | `--limit 400` → three "no matches" warnings for files that exist | both rules stay silent when `ctx.truncated`, and record `skippedTruncated` in coverage |
+| C7 | An undeclared **directory** was, by default, offered as `move-to-archive` at medium risk — the live product `KVMANGER/` included | fix plan on the real workspace | `archiveUnknown: false` by default ⇒ `review` quoting file count, bytes and whether a checkout lives there |
+| C8 | The report cache keyed on the policy *path*, so an edit was invisible for the whole five-minute window | `node --test` after editing a policy | key carries `mtime:size` of policy and registry |
+| C9 | Two flaky integration tests (fixed `delay(80)` against a real scan) | suite red on the machine that shipped it | `waitFor(predicate, 5s)`; the throttle test writes first, then triggers |
+| C10 | No rule could see the two things the workspace was actually complaining about: empty directories, and one name in many places | 60 empty directories, `_work` ×10 in one tree | new rules `empty-dirs` and `name-collisions`, both derived from the walk's existing `readdir` |
+
+Suite after the repair: **150 tests, 148 pass, 0 fail, 2 skipped** (the optional
+`yaml` cross-check). The coverage figures earlier in this file are from 0.2.0 and
+predate the new rules; `npm run coverage` is the way to refresh them.
